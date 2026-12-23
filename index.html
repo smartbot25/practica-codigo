@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Practica Código</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#14505c">
+<style>
+/* Colores (modo claro y oscuro) */
+:root{color-scheme:light dark;--bg:#eef4f2;--card:#fff;--ink:#102a30;--acc:#14505c;--hi:#f2b134;--line:#c5d8d5}
+@media(prefers-color-scheme:dark){:root{--bg:#0f2227;--card:#17323a;--ink:#e6f1ef;--acc:#7fd0c4;--line:#2d505a}}
+
+/* Fondo tipo cuaderno */
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.55 system-ui,sans-serif;color:var(--ink);background:var(--bg) linear-gradient(var(--line) 1px,transparent 1px) 0 0/100% 28px;padding:calc(16px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom))}
+main{max-width:640px;margin:auto}
+h1{font:700 2rem/1.1 Georgia,serif;margin:0 0 16px;color:var(--acc)}
+h2{font-size:1.1rem;margin:0 0 8px}
+
+/* Tarjetas y controles */
+form,article{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:14px}
+label{display:block;margin-bottom:10px;font-weight:600}
+input,select,textarea,button{width:100%;font:inherit;padding:11px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+textarea{min-height:160px;font:14px/1.45 monospace;margin:8px 0}
+button{background:var(--hi);color:#102a30;border:0;font-weight:700}
+button:disabled{opacity:.6}
+p,pre{white-space:pre-wrap;overflow-wrap:anywhere}
+pre{font-size:.88rem;border-left:3px solid var(--hi);padding-left:10px}
+summary{cursor:pointer;padding:6px 0;color:var(--acc);font-weight:600}
+</style>
+</head>
+<body>
+<main>
+  <h1>Practica Código</h1>
+
+  <!-- Formulario para pedir ejercicios -->
+  <form id="f">
+    <label>Lenguaje<input id="lang" list="langs" required maxlength="40" placeholder="JavaScript, SQL, Java…"></label>
+    <datalist id="langs"><option>HTML<option>CSS<option>JavaScript<option>SQL<option>Java<option>Python</datalist>
+    <label>Nivel<select id="level"><option>Principiante<option>Intermedio<option>Avanzado</select></label>
+    <label>Cantidad<select id="count"><option>3<option selected>5<option>8</select></label>
+    <label>Clave de acceso<input id="code" type="password" autocomplete="current-password"></label>
+    <button id="btn">Generar ejercicios</button>
+  </form>
+
+  <p id="msg" role="status"></p>
+  <section id="out"></section>
+</main>
+
+<script>
+// Atajos
+const $ = id => document.getElementById(id);
+const get = k => { try { return JSON.parse(localStorage.getItem(k)) } catch { return null } };
+const set = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+
+// Crea un elemento con texto y lo agrega a su contenedor
+const el = (tag, text, parent) => {
+  const e = document.createElement(tag);
+  e.textContent = text || '';
+  parent.append(e);
+  return e;
+};
+
+// Llama a nuestra función en Vercel
+async function api(body) {
+  if (!navigator.onLine) throw new Error('No tienes conexión.');
+  const r = await fetch('/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-app-code': $('code').value },
+    body: JSON.stringify(body)
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  set('code', $('code').value);
+  return data;
+}
+
+// Muestra los ejercicios en pantalla
+function render(list) {
+  $('out').replaceChildren();
+
+  list.forEach((x, i) => {
+    const card = el('article', '', $('out'));
+    el('h2', `${i + 1}. ${x.titulo}`, card);
+    el('p', x.enunciado, card);
+    if (x.ejemplo) el('pre', x.ejemplo, card);
+
+    // Pista opcional
+    const hint = el('details', '', card);
+    el('summary', 'Ver pista', hint);
+    el('p', x.pista, hint);
+
+    // Caja para tu código (se guarda mientras escribes)
+    const box = el('textarea', '', card);
+    box.placeholder = 'Escribe o pega aquí tu código';
+    box.spellcheck = false;
+    box.autocapitalize = 'off';
+    box.setAttribute('autocorrect', 'off');
+    box.setAttribute('aria-label', 'Tu código del ejercicio ' + (i + 1));
+    box.value = x.codigo || '';
+    box.oninput = () => { x.codigo = box.value; set('last', list) };
+
+    // Botón de revisión y respuesta de la IA
+    const btn = el('button', 'Revisar mi código', card);
+    const feedback = el('p', x.revision, card);
+    feedback.setAttribute('role', 'status');
+
+    btn.onclick = async () => {
+      if (!box.value.trim()) { feedback.textContent = 'Primero escribe tu código.'; return }
+      btn.disabled = true;
+      feedback.textContent = 'Revisando…';
+      try {
+        const data = await api({
+          mode: 'review',
+          lang: x.lang,
+          level: x.level,
+          exercise: `${x.titulo}. ${x.enunciado} ${x.ejemplo || ''}`,
+          solution: box.value
+        });
+        x.revision = data.revision;
+        set('last', list);
+        feedback.textContent = x.revision;
+      } catch (err) {
+        feedback.textContent = 'No se pudo revisar: ' + err.message;
+      }
+      btn.disabled = false;
+    };
+  });
+}
+
+// Al tocar "Generar ejercicios"
+$('f').onsubmit = async e => {
+  e.preventDefault();
+  const body = {
+    lang: $('lang').value.trim(),
+    level: $('level').value,
+    count: +$('count').value,
+    avoid: (get('seen') || []).slice(-30) // para no repetir
+  };
+  $('btn').disabled = true;
+  $('msg').textContent = 'Generando ejercicios…';
+  try {
+    const data = await api(body);
+    const list = data.ejercicios.map(x => ({ ...x, lang: body.lang, level: body.level }));
+    render(list);
+    set('last', list);
+    set('seen', [...(get('seen') || []), ...list.map(x => x.titulo)].slice(-60));
+    $('msg').textContent = '';
+  } catch (err) {
+    $('msg').textContent = 'No se pudo generar: ' + err.message;
+  }
+  $('btn').disabled = false;
+};
+
+// Al abrir: recupera la clave y los últimos ejercicios
+$('code').value = get('code') || '';
+if (get('last')) render(get('last'));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
